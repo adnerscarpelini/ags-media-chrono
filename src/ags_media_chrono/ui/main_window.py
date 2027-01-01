@@ -282,6 +282,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(900, 560)
         self.pasta_atual: Path | None = None
         self._carregando = False
+        self._escolhas_anteriores = {}
 
         self.painel_pastas = PainelPastas()
         self.galeria = AreaGaleria()
@@ -359,10 +360,24 @@ class MainWindow(QMainWindow):
         self.acao_abrir.setShortcut(QKeySequence.StandardKey.Open)
         self.acao_abrir.triggered.connect(self.escolher_pasta)
 
+        self.acao_atualizar = QAction("Atualizar", self)
+        self.acao_atualizar.setShortcut("F5")
+        self.acao_atualizar.setToolTip("Atualizar arquivos da pasta aberta (F5)")
+        self.acao_atualizar.setEnabled(False)
+        self.acao_atualizar.triggered.connect(self.atualizar_galeria)
+
+        self.acao_excluir = QAction("Mover para a Lixeira…", self.galeria.grade)
+        self.acao_excluir.setShortcut("Delete")
+        self.acao_excluir.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
+        self.acao_excluir.setAutoRepeat(False)
+        self.acao_excluir.setEnabled(False)
+        self.acao_excluir.triggered.connect(self.excluir_selecionados)
+        self.galeria.grade.addAction(self.acao_excluir)
+
         self.acao_subpastas = QAction("Incluir subpastas", self)
         self.acao_subpastas.setCheckable(True)
         self.acao_subpastas.setToolTip("Listar também as fotos e vídeos das subpastas")
-        self.acao_subpastas.toggled.connect(self._recarregar)
+        self.acao_subpastas.toggled.connect(self.atualizar_galeria)
 
         self.acao_aplicar = QAction("Aplicar datas", self)
         self.acao_aplicar.setShortcut("Ctrl+Return")
@@ -467,6 +482,7 @@ class MainWindow(QMainWindow):
         editar.addSeparator()
         editar.addAction(self.acao_selecionar_tudo)
         editar.addAction(self.acao_limpar_selecao)
+        editar.addAction(self.acao_excluir)
         editar.addSeparator()
         editar.addAction(self.acao_regra)
         editar.addAction(self.acao_aplicar)
@@ -476,6 +492,7 @@ class MainWindow(QMainWindow):
         editar.addAction(self.acao_converter)
 
         exibir = menu.addMenu("E&xibir")
+        exibir.addAction(self.acao_atualizar)
         exibir.addAction(self.acao_subpastas)
         exibir.addSeparator()
         exibir.addActions(self.acoes_tipo)
@@ -494,6 +511,7 @@ class MainWindow(QMainWindow):
         barra.setObjectName("barraPrincipal")
         barra.setMovable(False)
         barra.addAction(self.acao_abrir)
+        barra.addAction(self.acao_atualizar)
         barra.addAction(self.acao_subpastas)
         barra.addSeparator()
         barra.addAction(self.acao_regra)
@@ -559,9 +577,22 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{pasta.name or pasta} — {APP_NAME}")
         self._recarregar()
 
-    def _recarregar(self) -> None:
+    def atualizar_galeria(self) -> None:
+        if self.pasta_atual is None or self._tipo_trabalho is not None:
+            return
+        modelo = self.galeria.modelo
+        # Tamanho e modificação fazem parte de Midia. Um arquivo trocado pede nova revisão.
+        escolhas = {
+            m: modelo.estado(m.caminho).escolha
+            for m in modelo.midias()
+            if modelo.estado(m.caminho).status == Status.ESCOLHIDA
+        }
+        self._recarregar(escolhas)
+
+    def _recarregar(self, escolhas: dict | None = None) -> None:
         if self.pasta_atual is None:
             return
+        self._escolhas_anteriores = escolhas or {}
         self._carregando = True
         self.gerador.nova_geracao()
         self.leitor.nova_geracao()
@@ -576,6 +607,10 @@ class MainWindow(QMainWindow):
         if geracao != self.carregador.geracao:
             return
         self.galeria.modelo.adicionar(midias)
+        for midia in midias:
+            escolha = self._escolhas_anteriores.pop(midia, None)
+            if escolha is not None:
+                self.galeria.modelo.definir_escolha(midia.caminho, escolha)
         self.leitor.ler([m.caminho for m in midias])
         self.galeria.mostrar_lista()
         total = self.galeria.modelo.rowCount()
@@ -585,6 +620,8 @@ class MainWindow(QMainWindow):
         if geracao != self.carregador.geracao:
             return
         self._carregando = False
+        self._escolhas_anteriores.clear()
+        self._atualizar_botao_aplicar()
         if total == 0:
             self.galeria.mostrar_vazio(
                 "Nenhuma foto ou vídeo nesta pasta",
@@ -660,6 +697,10 @@ class MainWindow(QMainWindow):
 
     def _atualizar_botao_aplicar(self) -> None:
         livre = self._tipo_trabalho is None
+        pronta = livre and not self._carregando
+        self.acao_atualizar.setEnabled(pronta and self.pasta_atual is not None)
+        selecionados = self.galeria.grade.selectionModel().hasSelection()
+        self.acao_excluir.setEnabled(pronta and selecionados)
         quantidade = self.galeria.modelo.contagem_status()[Status.ESCOLHIDA]
         formatos = {extensao_destino(c) for c in self.arquivos_conversiveis()}
         formato = " e ".join(ext[1:].upper() for ext in sorted(formatos))
@@ -682,6 +723,27 @@ class MainWindow(QMainWindow):
             modelo = grade.model()
             indices = [modelo.index(i, 0) for i in range(modelo.rowCount())]
         return [i.data(PapelMidia).caminho for i in indices]
+
+    def excluir_selecionados(self) -> bool:
+        if self._tipo_trabalho is not None or self._carregando:
+            return False
+        indices = self.galeria.grade.selectionModel().selectedIndexes()
+        arquivos = [i.data(PapelMidia).caminho for i in indices]
+        if not arquivos:
+            return False
+        alvo = str(arquivos[0]) if len(arquivos) == 1 else f"{len(arquivos)} arquivos selecionados"
+        resposta = QMessageBox.question(
+            self,
+            "Mover para a Lixeira",
+            f"Mover para a Lixeira do sistema?\n\n{alvo}\n\nPara restaurar, use a Lixeira.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if resposta != QMessageBox.StandardButton.Yes:
+            return False
+        self._iniciar_trabalho("excluir", "Movendo para a Lixeira…", len(arquivos))
+        self.trabalho.excluir(arquivos)
+        return True
 
     def arquivos_conversiveis(self) -> list[Path]:
         selecionados = self.galeria.grade.selectionModel().selectedIndexes()
@@ -897,11 +959,21 @@ class MainWindow(QMainWindow):
             self.leitor.ler([m.caminho for m in novas])
             self.gerador.pre_carregar(novas)
             titulo = "Conversão de arquivos"
-        elif tipo == "remover_copias":
+        elif tipo in ("remover_copias", "excluir"):
             entradas = resultado
             for e in entradas:
                 if e["ok"]:
                     modelo.remover(Path(e["arquivo"]))
+            if tipo == "excluir":
+                self._atualizar_painel()
+                self._atualizar_status()
+                if modelo.rowCount() == 0 and not self._carregando:
+                    self._ao_concluir(self.carregador.geracao, 0)
+                erros = [e for e in entradas if not e["ok"]]
+                if erros:
+                    detalhes = "\n".join(f"{e['arquivo']} — {e['mensagem']}" for e in erros)
+                    QMessageBox.warning(self, "Falha ao mover para a Lixeira", detalhes)
+                return
             titulo = "Conversão desfeita"
         elif tipo == "gravar":
             entradas = resultado.entradas

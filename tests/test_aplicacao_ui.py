@@ -4,7 +4,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from amostras import criar_amostras, tem
-from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtCore import QEventLoop, Qt, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
 from ags_media_chrono.core.datas import ler_datas
@@ -112,6 +113,130 @@ def _focar(janela, arquivo):
         if grade.model().index(i, 0).data() == arquivo.name
     )
     grade.setCurrentIndex(indice)
+
+
+def test_aplicar_data_em_png_sem_metadados(janela):
+    j, amostras = janela
+    arquivo = amostras["screenshot_png"]
+    _focar(j, arquivo)
+    assert not j.painel_datas.botao_aplicar.isEnabled()
+    j.painel_datas.radio_atual.click()
+    assert j.painel_datas.botao_aplicar.isEnabled()
+    assert j.arquivos_escolhidos() == [arquivo]
+    final = j.galeria.modelo.estado(arquivo).escolha.final
+    assert j.aplicar_datas(OpcoesGravacao(), somente_escolhidas=True)
+    _esperar(j.trabalho.terminado)
+    assert _status(j)[arquivo.name] == Status.APLICADO
+    with ExifTool() as et:
+        [datas] = ler_datas([arquivo], et)
+    criacao = next(c for c in datas.candidatas if c.campo == "PNG:CreationTime")
+    assert criacao.valor == final
+
+
+def test_f5_atualiza_e_mantem_escolha_inclusive_filtrada(janela, qapp):
+    j, amostras = janela
+    manter = amostras["iphone_jpg"]
+    removida = amostras["screenshot_png"]
+    _focar(j, manter)
+    j.painel_datas.radio_atual.click()
+    escolha = j.galeria.modelo.estado(manter).escolha
+    removida.unlink()
+    nova = manter.with_name("nova.jpg")
+    nova.write_bytes(manter.read_bytes())
+    j.galeria.busca.setText("nova")
+    j.show()
+    qapp.processEvents()
+    QTest.keyClick(j.galeria.grade, Qt.Key.Key_F5)
+    _esperar(j.carregador.concluido)
+    modelo = j.galeria.modelo
+    assert modelo.midia_por_caminho(nova) and not modelo.midia_por_caminho(removida)
+    assert j.galeria.grade.model().rowCount() == 1
+    assert j.arquivos_escolhidos() == [manter] and modelo.estado(manter).escolha == escolha
+    manter.write_bytes(nova.read_bytes() + b" ")
+    j.acao_atualizar.trigger()
+    _esperar(j.carregador.concluido)
+    assert not j.arquivos_escolhidos()
+
+
+def test_delete_apenas_na_grade_com_selecao_e_confirmacao(janela, qapp, monkeypatch):
+    from pathlib import Path
+
+    from ags_media_chrono.ui import aplicacao
+
+    j, amostras = janela
+    alvo = amostras["screenshot_png"]
+    grade = j.galeria.grade
+    j.show()
+    qapp.processEvents()
+    lixeira = alvo.parent / "lixeira_de_teste"
+    lixeira.mkdir()
+    chamadas = []
+
+    class ArquivoTeste:
+        def __init__(self, nome):
+            self.arquivo = Path(nome)
+
+        def moveToTrash(self):
+            chamadas.append(self.arquivo)
+            self.arquivo.rename(lixeira / self.arquivo.name)
+            return True
+
+    monkeypatch.setattr(aplicacao, "QFile", ArquivoTeste)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
+    grade.clearSelection()
+    assert not j.excluir_selecionados()
+    _focar(j, alvo)
+    grade.setFocus()
+    QTest.keyClick(grade, Qt.Key.Key_Delete)
+    assert not chamadas and alvo.exists()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    j.galeria.busca.setFocus()
+    QTest.keyClick(j.galeria.busca, Qt.Key.Key_Delete)
+    assert not chamadas and alvo.exists()
+    grade.setFocus()
+    resultados = []
+    j.trabalho.terminado.connect(lambda r, _: resultados.append(r))
+    QTest.keyClick(grade, Qt.Key.Key_Delete)
+    assert j._tipo_trabalho == "excluir"
+    _esperar(j.trabalho.terminado)
+    assert chamadas == [alvo] and not alvo.exists(), resultados
+    assert j.galeria.modelo.midia_por_caminho(alvo) is None
+    assert all(p.exists() for p in amostras.values() if p != alvo)
+
+    # Uma falha parcial mantém a mídia com erro visível e o restante segue para a Lixeira.
+    j.galeria.busca.setText("IMG_000")
+    grade.selectAll()
+    selecionados = set(j.arquivos_alvo())
+    assert len(selecionados) >= 2
+    falha = amostras["iphone_jpg"]
+    assert falha in selecionados
+    avisos = []
+
+    class ComFalha(ArquivoTeste):
+        def moveToTrash(self):
+            return False if self.arquivo == falha else super().moveToTrash()
+
+        def errorString(self):
+            return "Em uso"
+
+    monkeypatch.setattr(aplicacao, "QFile", ComFalha)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: avisos.append(args[-1]))
+    assert j.excluir_selecionados()
+    _esperar(j.trabalho.terminado)
+    assert falha.is_file() and j.galeria.modelo.midia_por_caminho(falha)
+    assert falha.name in avisos[0]
+    assert all(not arquivo.exists() for arquivo in selecionados - {falha})
+    assert amostras["whatsapp_jpg"].exists()
+
+    # A exclusão da última mídia mostra a pasta vazia. F5 continua disponível.
+    j.galeria.busca.clear()
+    grade.selectAll()
+    monkeypatch.setattr(aplicacao, "QFile", ArquivoTeste)
+    assert j.excluir_selecionados()
+    _esperar(j.trabalho.terminado)
+    assert j.galeria.modelo.rowCount() == 0
+    assert j.galeria.pilha.currentIndex() == 0
+    assert not j.acao_excluir.isEnabled() and j.acao_atualizar.isEnabled()
 
 
 def test_aplicar_escolhidas_fora_da_selecao_e_do_filtro(janela, monkeypatch):
