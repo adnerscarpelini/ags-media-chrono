@@ -18,6 +18,7 @@ from pathlib import Path
 class TipoOperacao:
     DATAS = "datas"
     RENOMEAR = "renomear"
+    CONVERTER = "converter"
 
 
 def pasta_dados() -> Path:

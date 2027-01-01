@@ -34,11 +34,12 @@ from PySide6.QtWidgets import (
 )
 
 from ags_media_chrono import APP_NAME, __version__
+from ags_media_chrono.core.conversao import extensao_destino
 from ags_media_chrono.core.datas import OpcoesFuso
 from ags_media_chrono.core.escolhas import Status
 from ags_media_chrono.core.gravacao import OpcoesGravacao
 from ags_media_chrono.core.historico import Operacao, TipoOperacao, listar_operacoes
-from ags_media_chrono.core.midias import TipoMidia
+from ags_media_chrono.core.midias import Midia, TipoMidia
 from ags_media_chrono.core.renomear import desfazer_renomeacao, entrada_para, renomear
 from ags_media_chrono.ui.aplicacao import (
     DialogoAplicar,
@@ -368,6 +369,15 @@ class MainWindow(QMainWindow):
         self.acao_aplicar.setEnabled(False)
         self.acao_aplicar.triggered.connect(lambda: self.aplicar_datas())
 
+        self.acao_aplicar_escolhidas = QAction("Aplicar datas escolhidas (0)", self)
+        self.acao_aplicar_escolhidas.setToolTip(
+            "Gravar as datas confirmadas na pasta aberta, inclusive fora do filtro e da seleção"
+        )
+        self.acao_aplicar_escolhidas.setEnabled(False)
+        self.acao_aplicar_escolhidas.triggered.connect(
+            lambda: self.aplicar_datas(somente_escolhidas=True)
+        )
+
         self.acao_aplicar_renomear = QAction("Aplicar datas e renomear…", self)
         self.acao_aplicar_renomear.setShortcut("Ctrl+Shift+Return")
         self.acao_aplicar_renomear.setEnabled(False)
@@ -375,7 +385,7 @@ class MainWindow(QMainWindow):
             lambda: self.aplicar_datas(renomear_depois=True)
         )
 
-        self.acao_desfazer = QAction("Desfazer última aplicação", self)
+        self.acao_desfazer = QAction("Desfazer última alteração", self)
         self.acao_desfazer.setShortcut(QKeySequence.StandardKey.Undo)
         self.acao_desfazer.triggered.connect(lambda: self.desfazer_ultima())
         self.acao_historico = QAction("Histórico de alterações…", self)
@@ -391,6 +401,11 @@ class MainWindow(QMainWindow):
         self.acao_renomear.setShortcut("F2")
         self.acao_renomear.setEnabled(False)
         self.acao_renomear.triggered.connect(lambda: self.renomear_em_lote())
+
+        self.acao_converter = QAction("Converter…", self)
+        self.acao_converter.setEnabled(False)
+        self.acao_converter.setToolTip("Selecione fotos para converter em JPG ou vídeos em MP4")
+        self.acao_converter.triggered.connect(lambda: self.converter_selecionados())
 
         self.acao_selecionar_tudo = QAction("Selecionar tudo", self)
         self.acao_selecionar_tudo.setShortcut(QKeySequence.StandardKey.SelectAll)
@@ -455,8 +470,10 @@ class MainWindow(QMainWindow):
         editar.addSeparator()
         editar.addAction(self.acao_regra)
         editar.addAction(self.acao_aplicar)
+        editar.addAction(self.acao_aplicar_escolhidas)
         editar.addAction(self.acao_aplicar_renomear)
         editar.addAction(self.acao_renomear)
+        editar.addAction(self.acao_converter)
 
         exibir = menu.addMenu("E&xibir")
         exibir.addAction(self.acao_subpastas)
@@ -481,7 +498,9 @@ class MainWindow(QMainWindow):
         barra.addSeparator()
         barra.addAction(self.acao_regra)
         barra.addAction(self.acao_aplicar)
+        barra.addAction(self.acao_aplicar_escolhidas)
         barra.addAction(self.acao_renomear)
+        barra.addAction(self.acao_converter)
 
     def _criar_barra_status(self) -> None:
         self.slider_zoom = QSlider(Qt.Orientation.Horizontal)
@@ -548,6 +567,7 @@ class MainWindow(QMainWindow):
         self.leitor.nova_geracao()
         self.painel_datas.limpar()
         self.galeria.modelo.limpar()
+        self._atualizar_botao_aplicar()
         self.galeria.mostrar_vazio("Carregando…", str(self.pasta_atual), botao=False)
         self.statusBar().showMessage(f"Carregando {self.pasta_atual}…")
         self.carregador.carregar(self.pasta_atual, self.acao_subpastas.isChecked())
@@ -592,6 +612,7 @@ class MainWindow(QMainWindow):
         return indice.data(PapelMidia).caminho if indice.isValid() else None
 
     def _atualizar_painel(self, *_args) -> None:
+        self._atualizar_botao_aplicar()
         arquivo = self._arquivo_em_foco()
         if arquivo is None:
             self.painel_datas.limpar()
@@ -601,7 +622,6 @@ class MainWindow(QMainWindow):
             self.leitor.ler_agora(arquivo)
         selecionados = len(self.galeria.grade.selectionModel().selectedIndexes())
         self.painel_datas.mostrar(arquivo, estado, max(1, selecionados))
-        self._atualizar_botao_aplicar()
 
     def _ao_receber_datas(self, geracao: int, lista: list) -> None:
         if geracao != self.leitor.geracao:
@@ -613,7 +633,8 @@ class MainWindow(QMainWindow):
         foco = self._arquivo_em_foco()
         if foco is not None and any(d.arquivo == foco for d in lista):
             self._atualizar_painel()
-        self._atualizar_botao_aplicar()
+        else:
+            self._atualizar_botao_aplicar()
 
     def _ao_falhar_leitura(self, geracao: int, mensagem: str) -> None:
         if geracao == self.leitor.geracao:
@@ -638,7 +659,15 @@ class MainWindow(QMainWindow):
         self._atualizar_painel()
 
     def _atualizar_botao_aplicar(self) -> None:
-        prontos = self.arquivos_prontos()
+        livre = self._tipo_trabalho is None
+        quantidade = self.galeria.modelo.contagem_status()[Status.ESCOLHIDA]
+        formatos = {extensao_destino(c) for c in self.arquivos_conversiveis()}
+        formato = " e ".join(ext[1:].upper() for ext in sorted(formatos))
+        self.acao_converter.setText(f"Converter para {formato}…" if formato else "Converter…")
+        self.acao_converter.setEnabled(livre and bool(formato))
+        self.acao_aplicar_escolhidas.setText(f"Aplicar datas escolhidas ({quantidade})")
+        self.acao_aplicar_escolhidas.setEnabled(livre and quantidade > 0)
+        prontos = self.arquivos_prontos() if livre else []
         self.painel_datas.botao_aplicar.setEnabled(bool(prontos))
         self.acao_aplicar.setEnabled(bool(prontos))
         self.acao_aplicar_renomear.setEnabled(bool(prontos))
@@ -653,6 +682,36 @@ class MainWindow(QMainWindow):
             modelo = grade.model()
             indices = [modelo.index(i, 0) for i in range(modelo.rowCount())]
         return [i.data(PapelMidia).caminho for i in indices]
+
+    def arquivos_conversiveis(self) -> list[Path]:
+        selecionados = self.galeria.grade.selectionModel().selectedIndexes()
+        caminhos = [indice.data(PapelMidia).caminho for indice in selecionados]
+        return [c for c in caminhos if extensao_destino(c)]
+
+    def converter_selecionados(self) -> bool:
+        arquivos = self.arquivos_conversiveis()
+        if not arquivos or self._tipo_trabalho is not None:
+            return False
+        fotos = sum(extensao_destino(c) == ".jpg" for c in arquivos)
+        videos = len(arquivos) - fotos
+        ignorados = len(self.galeria.grade.selectionModel().selectedIndexes()) - len(arquivos)
+        linhas = []
+        if fotos:
+            linhas.append(f"{fotos} foto(s) para JPG (transparência vira fundo branco)")
+        if videos:
+            linhas.append(f"{videos} vídeo(s) para MP4")
+        if ignorados:
+            linhas.append(f"{ignorados} arquivo(s) fora da conversão por formato")
+        texto = "\n".join(linhas) + (
+            "\n\nCriar cópias na pasta dos originais, com os metadados compatíveis, "
+            "incluindo datas e localização? Nomes repetidos recebem um número."
+        )
+        resposta = QMessageBox.question(self, "Converter arquivos", texto)
+        if resposta != QMessageBox.StandardButton.Yes:
+            return False
+        self._iniciar_trabalho("converter", "Convertendo…", len(arquivos))
+        self.trabalho.converter(arquivos)
+        return True
 
     def escolher_por_regra(self) -> None:
         modelo = self.galeria.modelo
@@ -673,6 +732,14 @@ class MainWindow(QMainWindow):
         )
         self._atualizar_painel()
 
+    def arquivos_escolhidos(self) -> list[Path]:
+        modelo = self.galeria.modelo
+        return [
+            m.caminho
+            for m in modelo.midias()
+            if modelo.estado(m.caminho).status == Status.ESCOLHIDA
+        ]
+
     def arquivos_prontos(self) -> list[Path]:
         """Arquivos selecionados (ou todos, se nenhum) com data pronta para gravar."""
         grade, modelo = self.galeria.grade, self.galeria.modelo
@@ -686,20 +753,26 @@ class MainWindow(QMainWindow):
     # --- gravação, desfazer e histórico ---------------------------------------------------
 
     def aplicar_datas(
-        self, opcoes: OpcoesGravacao | None = None, renomear_depois: bool = False
+        self,
+        opcoes: OpcoesGravacao | None = None,
+        renomear_depois: bool = False,
+        *,
+        somente_escolhidas: bool = False,
     ) -> bool:
         """Grava as datas dos arquivos prontos. Sem `opcoes`, pergunta ao usuário.
         Com `renomear_depois`, abre o Renomear em lote com os arquivos gravados (issue #29)."""
         if self._tipo_trabalho is not None:
             return False
         modelo = self.galeria.modelo
-        prontos = self.arquivos_prontos()
+        prontos = self.arquivos_escolhidos() if somente_escolhidas else self.arquivos_prontos()
         if not prontos:
             return False
         if opcoes is None:
             dialogo = DialogoAplicar(
                 len(prontos), modelo.opcoes_fuso.quicktime_utc, renomear_depois, self
             )
+            if somente_escolhidas:
+                dialogo.setWindowTitle("Aplicar datas escolhidas em toda a pasta")
             if not dialogo.exec():
                 return False
             opcoes = dialogo.opcoes()
@@ -726,13 +799,17 @@ class MainWindow(QMainWindow):
         if self._tipo_trabalho is not None or operacao.desfeita:
             return False
         if confirmar:
+            aviso = "Desfazer esta operação?"
+            if operacao.tipo == TipoOperacao.CONVERTER:
+                aviso = "Excluir as cópias convertidas que continuam intactas?"
             resposta = QMessageBox.question(
-                self, "Desfazer", f"Desfazer esta operação?\n\n{descrever_operacao(operacao)}"
+                self, "Desfazer", f"{aviso}\n\n{descrever_operacao(operacao)}"
             )
             if resposta != QMessageBox.StandardButton.Yes:
                 return False
-        if operacao.tipo == TipoOperacao.DATAS:
-            self._iniciar_trabalho("desfazer", "Desfazendo…", operacao.quantidade_ok)
+        if operacao.tipo in (TipoOperacao.DATAS, TipoOperacao.CONVERTER):
+            tipo = "desfazer" if operacao.tipo == TipoOperacao.DATAS else "remover_copias"
+            self._iniciar_trabalho(tipo, "Desfazendo…", operacao.quantidade_ok)
             self.trabalho.desfazer(operacao)
             return True
         return self._desfazer_renomeacao(operacao)
@@ -783,8 +860,7 @@ class MainWindow(QMainWindow):
         self._tipo_trabalho = tipo
         self._progresso = dialogo_progresso(titulo, total, self)
         self._progresso.canceled.connect(self.trabalho.cancelar)
-        self.acao_aplicar.setEnabled(False)
-        self.painel_datas.botao_aplicar.setEnabled(False)
+        self._atualizar_botao_aplicar()
 
     def _ao_progresso(self, atual: int, total: int, nome: str) -> None:
         if self._progresso is not None:
@@ -802,7 +878,32 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Erro", f"A operação falhou:\n{resultado}")
             return
         modelo = self.galeria.modelo
-        if tipo == "gravar":
+        if tipo == "converter":
+            entradas = resultado.entradas
+            novas = []
+            for e in entradas:
+                if not e["ok"] or not modelo.midia_por_caminho(Path(e["arquivo"])):
+                    continue
+                destino = Path(e["destino"])
+                if modelo.midia_por_caminho(destino):
+                    continue
+                try:
+                    st = destino.stat()
+                except OSError:
+                    continue
+                categoria = TipoMidia.FOTO if destino.suffix == ".jpg" else TipoMidia.VIDEO
+                novas.append(Midia(destino, categoria, st.st_size, st.st_mtime))
+            modelo.adicionar(novas)
+            self.leitor.ler([m.caminho for m in novas])
+            self.gerador.pre_carregar(novas)
+            titulo = "Conversão de arquivos"
+        elif tipo == "remover_copias":
+            entradas = resultado
+            for e in entradas:
+                if e["ok"]:
+                    modelo.remover(Path(e["arquivo"]))
+            titulo = "Conversão desfeita"
+        elif tipo == "gravar":
             entradas = resultado.entradas
             for e in entradas:
                 status = Status.APLICADO if e["ok"] else Status.ERRO
@@ -815,7 +916,7 @@ class MainWindow(QMainWindow):
                     modelo.reiniciar_estado(Path(e["arquivo"]))
             titulo = "Alterações desfeitas"
         lidos = [Path(e["arquivo"]) for e in entradas if e["ok"]]
-        if lidos:
+        if lidos and tipo in ("gravar", "desfazer"):
             self.leitor.reler(lidos)
         self._atualizar_status()
         self._atualizar_painel()

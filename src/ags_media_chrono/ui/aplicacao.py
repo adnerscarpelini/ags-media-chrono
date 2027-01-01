@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ags_media_chrono.core.conversao import converter_lote, desfazer_conversao
 from ags_media_chrono.core.exiftool import ExifTool
 from ags_media_chrono.core.gravacao import (
     SUPORTA_DATA_CRIACAO,
@@ -105,7 +106,7 @@ class DialogoAplicar(QDialog):
 
         nota = QLabel(
             "Todas as alterações ficam registradas e podem ser desfeitas em "
-            "<b>Editar › Desfazer última aplicação</b>."
+            "<b>Editar › Desfazer última alteração</b>."
         )
         nota.setObjectName("vazio")
         nota.setWordWrap(True)
@@ -189,7 +190,21 @@ class TrabalhoGravacao(QObject):
             )
         )
 
+    def converter(self, arquivos: list[Path]) -> None:
+        self._rodar(
+            lambda et: converter_lote(
+                et, arquivos, progresso=self._avisar, cancelado=self._cancelar.is_set
+            )
+        )
+
     def desfazer(self, operacao: Operacao) -> None:
+        if operacao.tipo == TipoOperacao.CONVERTER:
+            self._rodar(
+                lambda _et: desfazer_conversao(
+                    operacao, progresso=self._avisar, cancelado=self._cancelar.is_set
+                )
+            )
+            return
         self._rodar(lambda et: desfazer_operacao(et, operacao, progresso=self._avisar))
 
 
@@ -238,7 +253,10 @@ class DialogoRelatorio(QDialog):
         cabecalho.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         for e in sorted(entradas, key=lambda e: (e.get("ok"), not e.get("mensagem"))):
             situacao = "Erro" if not e.get("ok") else ("Aviso" if e.get("mensagem") else "OK")
-            item = QTreeWidgetItem([Path(e["arquivo"]).name, situacao, e.get("mensagem", "")])
+            nome = Path(e["arquivo"]).name
+            if "destino" in e:
+                nome += f" → {Path(e['destino']).name}"
+            item = QTreeWidgetItem([nome, situacao, e.get("mensagem", "")])
             item.setToolTip(0, e["arquivo"])
             item.setToolTip(2, e.get("mensagem", ""))
             self.lista.addTopLevelItem(item)
@@ -252,7 +270,11 @@ class DialogoRelatorio(QDialog):
 
 def descrever_operacao(op: Operacao) -> str:
     quando = datetime.fromisoformat(op.quando).strftime("%d/%m/%Y %H:%M:%S")
-    tipo = "Datas aplicadas" if op.tipo == TipoOperacao.DATAS else "Arquivos renomeados"
+    tipo = {
+        TipoOperacao.DATAS: "Datas aplicadas",
+        TipoOperacao.RENOMEAR: "Arquivos renomeados",
+        TipoOperacao.CONVERTER: "Cópias convertidas",
+    }[op.tipo]
     pastas = {str(Path(e["arquivo"] if "arquivo" in e else e.get("de", "")).parent)
               for e in op.entradas}  # fmt: skip
     pasta = next(iter(pastas)) if len(pastas) == 1 else f"{len(pastas)} pastas"

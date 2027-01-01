@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from amostras import criar_amostras, tem
 from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtWidgets import QMessageBox
 
 from ags_media_chrono.core.datas import ler_datas
 from ags_media_chrono.core.escolhas import Status, escolha_especifica
@@ -101,6 +102,60 @@ def test_dialogos_de_opcoes_e_historico(janela):
     historico = DialogoHistorico()
     assert historico.lista.topLevelItemCount() == 1  # "nenhuma alteração"
     assert not historico.botao_desfazer.isEnabled()
+
+
+def _focar(janela, arquivo):
+    grade = janela.galeria.grade
+    indice = next(
+        grade.model().index(i, 0)
+        for i in range(grade.model().rowCount())
+        if grade.model().index(i, 0).data() == arquivo.name
+    )
+    grade.setCurrentIndex(indice)
+
+
+def test_aplicar_escolhidas_fora_da_selecao_e_do_filtro(janela, monkeypatch):
+    j, amostras = janela
+    heic, foto = amostras["iphone_heic"], amostras["whatsapp_jpg"]
+    assert not j.acao_aplicar_escolhidas.isEnabled()
+    _focar(j, heic)
+    j.painel_datas.grupo.checkedButton().click()
+    assert j.arquivos_escolhidos() == [heic]
+    _focar(j, foto)
+    j.painel_datas.radio_atual.click()
+    assert j.acao_aplicar_escolhidas.text().endswith("(2)")
+    j.galeria.proxy.definir_texto("IMG_0002")
+    _focar(j, amostras["iphone_jpg"])
+    monkeypatch.setattr(DialogoAplicar, "exec", lambda self: True)
+    j.acao_aplicar_escolhidas.trigger()
+    _esperar(j.trabalho.terminado)
+    [op] = listar_operacoes()
+    assert {e["arquivo"] for e in op.entradas} == {str(heic), str(foto)}
+    assert op.quantidade_ok == 2
+    assert not j.acao_aplicar_escolhidas.isEnabled()
+    assert _status(j)[amostras["iphone_jpg"].name] == Status.SUGERIDA
+
+
+def test_converter_selecao_e_desfazer_sem_perder_escolhas(janela, monkeypatch):
+    j, amostras = janela
+    origem = amostras["screenshot_png"]
+    destino = origem.with_suffix(".jpg")
+    assert not j.acao_converter.isEnabled()
+    _focar(j, origem)
+    j.painel_datas.radio_atual.click()
+    assert j.acao_converter.text() == "Converter para JPG…"
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
+    assert not j.converter_selecionados()
+    assert not destino.exists()
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
+    j.acao_converter.trigger()
+    _esperar(j.trabalho.terminado)
+    assert destino.is_file() and j.galeria.modelo.midia_por_caminho(destino)
+    assert j.arquivos_escolhidos() == [origem]
+    assert j.desfazer_ultima(confirmar=False)
+    _esperar(j.trabalho.terminado)
+    assert not destino.exists() and j.galeria.modelo.midia_por_caminho(destino) is None
+    assert j.arquivos_escolhidos() == [origem]
 
 
 def test_aplicar_e_renomear_em_seguida(janela, monkeypatch):

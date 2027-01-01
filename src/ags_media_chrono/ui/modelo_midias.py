@@ -116,6 +116,20 @@ class ModeloMidias(QAbstractListModel):
         self._chaves.extend(chave_natural(m.nome) for m in midias)
         self.endInsertRows()
 
+    def remover(self, caminho: Path) -> None:
+        linha = self._linhas.pop(caminho, None)
+        if linha is None:
+            return
+        self.beginRemoveRows(QModelIndex(), linha, linha)
+        self._midias.pop(linha)
+        self._chaves.pop(linha)
+        for i in range(linha, len(self._midias)):
+            self._linhas[self._midias[i].caminho] = i
+        self._estados.pop(caminho, None)
+        self._miniaturas.pop(caminho, None)
+        self._duracoes.pop(caminho, None)
+        self.endRemoveRows()
+
     def definir_miniatura(self, caminho: Path, imagem: QImage) -> None:
         if not self._atualizar(caminho, self._miniaturas, imagem, PapelMiniatura):
             return
