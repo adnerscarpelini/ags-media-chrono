@@ -33,6 +33,7 @@ from ags_media_chrono.core.datas import (
 from ags_media_chrono.core.escolhas import (
     Escolha,
     EstadoMidia,
+    Status,
     TipoEscolha,
     escolha_atual,
     escolha_de_candidata,
@@ -140,6 +141,7 @@ class PainelDatas(QFrame):
         self.grupo = QButtonGroup(self)
         self.grupo.setExclusive(True)
         self.grupo.buttonToggled.connect(self._ao_marcar)
+        self.grupo.buttonClicked.connect(self._confirmar_sugestao)
 
         self.rolagem = QScrollArea()
         self.rolagem.setWidgetResizable(True)
@@ -382,6 +384,11 @@ class PainelDatas(QFrame):
         qdt = self.edicao_especifica.dateTime()
         d, t = qdt.date(), qdt.time()
         return datetime(d.year(), d.month(), d.day(), t.hour(), t.minute(), t.second())
+
+    def _confirmar_sugestao(self, botao) -> None:
+        # Clicar na sugestão já marcada não dispara buttonToggled.
+        if self.estado and self.estado.status == Status.SUGERIDA:
+            self._ao_marcar(botao, True)
 
     def _ao_marcar(self, botao, marcado: bool) -> None:
         if self._atualizando or not marcado or self.arquivo is None:

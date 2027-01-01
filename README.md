@@ -29,7 +29,7 @@ Feito para corrigir mídias baixadas do iCloud, recebidas pelo WhatsApp ou vinda
 (ex.: Nikon), onde a data correta fica em lugares diferentes.
 
 <p align="center">
-  <img src="assets/captura-principal.png" alt="Galeria com selos de status e o painel com todas as datas do vídeo, já no horário local" width="900">
+  <img src="assets/captura-principal.png" alt="Galeria com uma data escolhida, um vídeo MOV selecionado e os botões Aplicar datas escolhidas e Converter para MP4" width="900">
 </p>
 
 <p align="center">
@@ -61,13 +61,36 @@ Python instalado; ExifTool e FFmpeg já vêm dentro:
    minutos (câmera com relógio errado).
 3. **Escolha em lote** (`Ctrl+R`): defina a prioridade — por exemplo *data de captura → data
    no nome do arquivo → mais antiga* — e aplique a muitos arquivos de uma vez.
-4. **Aplique** (`Ctrl+Enter`): a data é gravada nos metadados (EXIF/XMP das fotos,
-   QuickTime/Keys dos vídeos) e nas datas do arquivo. Há opção de guardar cópia dos originais.
+4. **Grave as datas.** Escolha uma data por arquivo. Para confirmar uma sugestão, clique
+   na data já marcada. Quando terminar, clique em **Aplicar datas escolhidas** na barra de
+   ferramentas. O botão conta e grava todos os arquivos com o selo **Escolhida** na pasta
+   aberta, inclusive os ocultos pelo filtro e os que estão fora da seleção. Cada arquivo
+   recebe a própria data.
+
+   **Aplicar datas** (`Ctrl+Enter`) inclui também as sugestões automáticas e usa a seleção
+   atual ou, com a seleção vazia, toda a pasta. Antes de gravar, confira os campos de
+   metadados e as datas do arquivo que deseja atualizar. Você pode guardar uma cópia dos originais.
 5. **Renomeie em lote** (`F2`) com máscaras, por exemplo
    `{Data[YYYY]}_aniversario_{Data[YYYYMMDD]}_####` → `2026_aniversario_20261101_0001.jpg`.
    Ou faça os dois de uma vez: *Editar › Aplicar datas e renomear…*.
-6. **Errou?** *Editar › Desfazer última aplicação* (`Ctrl+Z`) ou *Histórico de alterações*
-   (`Ctrl+H`) desfaz gravações de datas e renomeações.
+6. **Desfaça uma operação** em *Editar › Desfazer última alteração* (`Ctrl+Z`) ou no
+   *Histórico de alterações* (`Ctrl+H`). Ao desfazer uma conversão, o aplicativo só remove
+   a cópia se ela continuar intacta e o original ainda estiver no mesmo local.
+
+### Converter fotos e vídeos
+
+Selecione um ou mais arquivos na galeria. Na barra de ferramentas, clique em
+**Converter para JPG…** para fotos como HEIC, HEIF e PNG ou **Converter para MP4…** para
+vídeos como MOV. Você pode selecionar fotos e vídeos juntos. Confira as quantidades e confirme.
+
+O aplicativo cria as cópias na pasta de cada original e preserva os metadados compatíveis
+com o formato de destino, como data de captura, fuso e localização GPS. Se `Praia.jpg` já
+existir, a conversão de `Praia.heic` gera `Praia (1).jpg`. O relatório mostra o nome de
+cada cópia e eventuais avisos ou erros.
+
+O JPG usa fundo branco nas áreas transparentes. Arquivos RAW e imagens com vários quadros,
+como GIFs animados, ficam fora da conversão. Para criar uma cópia com uma data corrigida,
+aplique a data ao original antes de converter.
 
 ### Máscaras de nome
 
