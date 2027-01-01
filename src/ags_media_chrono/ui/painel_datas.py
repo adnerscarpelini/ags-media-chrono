@@ -347,7 +347,7 @@ class PainelDatas(QFrame):
 
     def _mostrar_final(self, escolha: Escolha | None) -> None:
         if escolha is None:
-            self.rotulo_final.setText("Nenhuma data escolhida.")
+            self.rotulo_final.setText("Escolha uma data acima ou informe uma data específica.")
             for spin in self.spins_ajuste.values():
                 spin.setEnabled(False)
             self.botao_ajuste_lote.setEnabled(False)

@@ -131,8 +131,7 @@ def test_gravar_ler_e_desfazer(et, amostras, apelido):
 
     [d] = ler_datas([arquivo], et)
     sugerida = d.captura_sugerida()
-    if apelido != "screenshot_png" or sugerida is not None:
-        assert d.hora_local(sugerida) == NOVA, f"{apelido}: {sugerida}"
+    assert sugerida and d.hora_local(sugerida) == NOVA, f"{apelido}: {sugerida}"
     datas_arquivo = {c.campo: d.instante(c) for c in d.candidatas if c.campo.startswith("System")}
     assert datas_arquivo["System:FileModifyDate"] == NOVA
     if SUPORTA_DATA_CRIACAO:
@@ -147,6 +146,37 @@ def test_gravar_ler_e_desfazer(et, amostras, apelido):
     sem_criacao = {x for x in antes if x[0] != "System:FileCreateDate"}
     assert sem_criacao <= depois, sem_criacao - depois
     assert {x for x in depois if x[0] != "System:FileCreateDate"} == sem_criacao
+
+
+@requer_exiftool
+def test_png_nativo_grava_em_utc_preserva_pixels_e_desfaz(et, tmp_path):
+    from PIL import Image, PngImagePlugin
+
+    arquivo = tmp_path / "Captura.PNG"
+    info = PngImagePlugin.PngInfo()
+    anterior = "2018-02-28T12:00:00-03:00"
+    info.add_text("Creation Time", anterior)
+    info.add_text("Title", "Teste")
+    imagem = Image.new("RGBA", (20, 10), (10, 20, 30, 64))
+    imagem.save(arquivo, pnginfo=info)
+    [antes] = ler_datas([arquivo], et)
+    assert antes.captura_sugerida().valor.isoformat() == anterior
+    opcoes = OpcoesGravacao(grupos=frozenset({GrupoCampos.PNG}))
+    operacao = aplicar_lote(et, [(_midia(arquivo), NOVA)], opcoes)
+    assert operacao.quantidade_ok == 1, operacao.entradas
+    [depois] = ler_datas([arquivo], et)
+    assert depois.captura_sugerida().valor == NOVA
+    modificacao = next(c for c in depois.candidatas if c.campo == "PNG:ModifyDate")
+    assert modificacao.valor == NOVA and modificacao.valor.utcoffset() == timedelta(0)
+    with Image.open(arquivo) as copia:
+        assert copia.tobytes() == imagem.tobytes()
+        assert copia.info["Title"] == "Teste"
+    [desfeito] = desfazer_operacao(et, operacao)
+    assert desfeito.ok
+    with Image.open(arquivo) as restaurada:
+        assert restaurada.info["Creation Time"] == anterior
+    [fim] = ler_datas([arquivo], et)
+    assert not any(c.campo == "PNG:ModifyDate" for c in fim.candidatas)
 
 
 @requer_exiftool

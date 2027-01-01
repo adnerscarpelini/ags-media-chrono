@@ -29,7 +29,7 @@ Feito para corrigir mídias baixadas do iCloud, recebidas pelo WhatsApp ou vinda
 (ex.: Nikon), onde a data correta fica em lugares diferentes.
 
 <p align="center">
-  <img src="assets/captura-principal.png" alt="Galeria com uma data escolhida, um vídeo MOV selecionado e os botões Aplicar datas escolhidas e Converter para MP4" width="900">
+  <img src="assets/captura-principal.png" alt="Galeria com um vídeo MOV selecionado e os botões Atualizar, Aplicar datas escolhidas e Converter para MP4" width="900">
 </p>
 
 <p align="center">
@@ -70,12 +70,27 @@ Python instalado; ExifTool e FFmpeg já vêm dentro:
    **Aplicar datas** (`Ctrl+Enter`) inclui também as sugestões automáticas e usa a seleção
    atual ou, com a seleção vazia, toda a pasta. Antes de gravar, confira os campos de
    metadados e as datas do arquivo que deseja atualizar. Você pode guardar uma cópia dos originais.
+
+   **Para imagens PNG**, marque *PNG (data de criação e de modificação da imagem)* na janela
+   *Aplicar datas*. Assim você grava a data na própria imagem, mesmo em uma captura de tela
+   sem metadados. Se o PNG estiver pendente, escolha **Data específica** no painel da direita.
+   As datas do arquivo no sistema têm opções próprias.
 5. **Renomeie em lote** (`F2`) com máscaras, por exemplo
    `{Data[YYYY]}_aniversario_{Data[YYYYMMDD]}_####` → `2026_aniversario_20261101_0001.jpg`.
    Ou faça os dois de uma vez: *Editar › Aplicar datas e renomear…*.
 6. **Desfaça uma operação** em *Editar › Desfazer última alteração* (`Ctrl+Z`) ou no
    *Histórico de alterações* (`Ctrl+H`). Ao desfazer uma conversão, o aplicativo só remove
    a cópia se ela continuar intacta e o original ainda estiver no mesmo local.
+
+### Atualizar a galeria e excluir arquivos
+
+Se você adicionou, alterou ou removeu arquivos fora do aplicativo, clique em **Atualizar**
+na barra de ferramentas ou pressione `F5`. A galeria relê a pasta e mantém as datas escolhidas
+dos arquivos que continuam com o mesmo caminho, tamanho e data de modificação.
+
+Para excluir, selecione uma ou mais miniaturas na galeria, pressione `Delete` e confirme.
+Também pode usar *Editar › Mover para a Lixeira…*. Para recuperar os arquivos, abra a Lixeira
+do sistema, restaure os itens e pressione `F5` na galeria.
 
 ### Converter fotos e vídeos
 
@@ -110,9 +125,11 @@ A data usada é a escolhida no painel; sem escolha, a de captura; sem ela, a de 
 | Ação | Atalho |
 |---|---|
 | Abrir pasta | `Ctrl+O` |
+| Atualizar a galeria | `F5` |
 | Zoom das miniaturas | `Ctrl` + roda do mouse, `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
 | Todos / só fotos / só vídeos | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` |
 | Selecionar tudo / limpar seleção | `Ctrl+A` / `Ctrl+Shift+A` |
+| Mover os arquivos selecionados para a Lixeira | `Delete` com a galeria em foco |
 | Ver ampliado | duplo clique ou `Enter` (no visualizador: `←` `→`, `Espaço`, `F11`, `Esc`) |
 | Escolher data por regra | `Ctrl+R` |
 | Aplicar datas / aplicar e renomear | `Ctrl+Enter` / `Ctrl+Shift+Enter` |

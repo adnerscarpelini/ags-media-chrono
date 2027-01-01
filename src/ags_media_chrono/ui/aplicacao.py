@@ -8,7 +8,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThreadPool, Signal
+from PySide6.QtCore import QFile, QObject, Qt, QThreadPool, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -124,6 +124,8 @@ class DialogoAplicar(QDialog):
         try:
             dados = json.loads(self.config.value(CHAVE_OPCOES, "{}"))
             grupos = frozenset(GrupoCampos(g) for g in dados["grupos"]) & grupos_padrao()
+            if "versao" not in dados and grupos & {GrupoCampos.EXIF, GrupoCampos.XMP}:
+                grupos |= {GrupoCampos.PNG}  # configurações anteriores ao suporte nativo a PNG
             return OpcoesGravacao(grupos=grupos, backup=bool(dados.get("backup", False)))
         except (TypeError, ValueError, KeyError):
             return OpcoesGravacao()
@@ -141,6 +143,7 @@ class DialogoAplicar(QDialog):
             QMessageBox.warning(self, "Aplicar datas", "Marque pelo menos um grupo de campos.")
             return
         dados = {"grupos": [g.value for g in opcoes.grupos], "backup": opcoes.backup}
+        dados["versao"] = 2
         self.config.setValue(CHAVE_OPCOES, json.dumps(dados))
         self.accept()
 
@@ -166,14 +169,20 @@ class TrabalhoGravacao(QObject):
     def aguardar(self, ms: int = -1) -> bool:
         return self._pool.waitForDone(ms)
 
-    def _rodar(self, funcao: Callable[[ExifTool], object]) -> None:
+    def _com_exiftool(self, funcao: Callable[[ExifTool], object]) -> None:
+        def executar():
+            with ExifTool() as et:
+                return funcao(et)
+
+        self._rodar(executar)
+
+    def _rodar(self, funcao: Callable[[], object]) -> None:
         self._cancelar.clear()
 
         def trabalho() -> None:
             resultado: object = None
             try:
-                with ExifTool() as et:
-                    resultado = funcao(et)
+                resultado = funcao()
             except Exception as e:  # noqa: BLE001 — ex.: ExifTool ausente
                 resultado = e
             emitir(self.terminado, resultado, self._cancelar.is_set())
@@ -184,28 +193,49 @@ class TrabalhoGravacao(QObject):
         emitir(self.progresso, atual, total, arquivo.name)
 
     def gravar(self, itens: list[tuple[Midia, datetime]], opcoes: OpcoesGravacao) -> None:
-        self._rodar(
+        self._com_exiftool(
             lambda et: aplicar_lote(
                 et, itens, opcoes, progresso=self._avisar, cancelado=self._cancelar.is_set
             )
         )
 
     def converter(self, arquivos: list[Path]) -> None:
-        self._rodar(
+        self._com_exiftool(
             lambda et: converter_lote(
                 et, arquivos, progresso=self._avisar, cancelado=self._cancelar.is_set
             )
         )
 
+    def excluir(self, arquivos: list[Path]) -> None:
+        def mover():
+            resultados = []
+            for i, arquivo in enumerate(arquivos, 1):
+                if self._cancelar.is_set():
+                    break
+                self._avisar(i, len(arquivos), arquivo)
+                item = QFile(str(arquivo))
+                if not arquivo.is_file():
+                    mensagem = "Arquivo ausente ou inacessível. Atualize a galeria com F5."
+                elif not item.moveToTrash():
+                    mensagem = item.errorString() or "A Lixeira está indisponível neste disco."
+                else:
+                    mensagem = ""
+                resultados.append(
+                    {"arquivo": str(arquivo), "ok": not mensagem, "mensagem": mensagem}
+                )
+            return resultados
+
+        self._rodar(mover)
+
     def desfazer(self, operacao: Operacao) -> None:
         if operacao.tipo == TipoOperacao.CONVERTER:
             self._rodar(
-                lambda _et: desfazer_conversao(
+                lambda: desfazer_conversao(
                     operacao, progresso=self._avisar, cancelado=self._cancelar.is_set
                 )
             )
             return
-        self._rodar(lambda et: desfazer_operacao(et, operacao, progresso=self._avisar))
+        self._com_exiftool(lambda et: desfazer_operacao(et, operacao, progresso=self._avisar))
 
 
 def dialogo_progresso(titulo: str, total: int, parent: QWidget) -> QProgressDialog:

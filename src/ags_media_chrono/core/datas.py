@@ -25,6 +25,7 @@ from ags_media_chrono.core.nome_arquivo import data_do_nome
 class Origem(StrEnum):
     EXIF = "EXIF"
     XMP = "XMP"
+    PNG = "PNG"
     QUICKTIME = "QuickTime"
     IPTC = "IPTC"
     FABRICANTE = "Fabricante"
@@ -137,6 +138,8 @@ _REGRAS: dict[str, _Regra] = {
     "IFD0:DateTimeOriginal": _Regra("Data de captura (IFD0)", True, 15),
     "ExifIFD:CreateDate": _Regra("Data de digitalização", True, 30, "ExifIFD:OffsetTimeDigitized"),
     "IFD0:ModifyDate": _Regra("Data de modificação", offset="ExifIFD:OffsetTime"),
+    "PNG:CreationTime": _Regra("Data de criação", True, 35),
+    "PNG:ModifyDate": _Regra("Data de modificação"),
     # QuickTime / vídeos
     "Keys:CreationDate": _Regra("Data de criação (Apple)", True, 10),
     "UserData:DateTimeOriginal": _Regra("Data de captura (UserData)", True, 20),
@@ -178,6 +181,8 @@ _GRUPOS_FABRICANTE = re.compile(
 
 
 def _origem_do_grupo(grupo: str) -> Origem:
+    if grupo == "PNG":
+        return Origem.PNG
     if grupo in ("ExifIFD", "IFD0", "IFD1", "SubIFD", "InteropIFD"):
         return Origem.EXIF
     if grupo.startswith("XMP"):
@@ -272,7 +277,11 @@ def candidatas_de_tags(tags: Mapping[str, object]) -> list[DataCandidata]:
         if ":" not in campo or _IGNORAR.match(campo):
             continue
         texto = str(bruto)
-        interpretado = interpretar_data(texto)
+        # O texto livre "Creation Time" também aparece em ISO 8601.
+        data = texto
+        if campo == "PNG:CreationTime":
+            data = re.sub(r"^(\d{4})-(\d\d)-(\d\d)", r"\1:\2:\3", texto.strip())
+        interpretado = interpretar_data(data)
         if interpretado is None:
             continue
         valor, somente_data = interpretado
@@ -293,6 +302,8 @@ def candidatas_de_tags(tags: Mapping[str, object]) -> list[DataCandidata]:
         origem = _origem_do_grupo(grupo)
         if campo == "Composite:GPSDateTime":
             origem = Origem.GPS
+        if campo == "PNG:ModifyDate" and valor.tzinfo is None:
+            valor = valor.replace(tzinfo=UTC)
         candidatas.append(
             DataCandidata(
                 origem=origem,

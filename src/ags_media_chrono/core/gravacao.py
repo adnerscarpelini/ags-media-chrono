@@ -43,6 +43,7 @@ AVISO_SO_ARQUIVO = (
 class GrupoCampos(StrEnum):
     EXIF = "exif"
     XMP = "xmp"
+    PNG = "png"
     QUICKTIME = "quicktime"
     ARQUIVO_MODIFICACAO = "arquivo_modificacao"
     ARQUIVO_CRIACAO = "arquivo_criacao"
@@ -52,6 +53,7 @@ class GrupoCampos(StrEnum):
         return {
             GrupoCampos.EXIF: "EXIF das fotos (DateTimeOriginal, CreateDate, ModifyDate e fuso)",
             GrupoCampos.XMP: "XMP das fotos (CreateDate, ModifyDate, DateCreated)",
+            GrupoCampos.PNG: "PNG (data de criação e de modificação da imagem)",
             GrupoCampos.QUICKTIME: "Datas dos vídeos (QuickTime, faixas e Keys:CreationDate)",
             GrupoCampos.ARQUIVO_MODIFICACAO: "Data de modificação do arquivo",
             GrupoCampos.ARQUIVO_CRIACAO: "Data de criação do arquivo (somente Windows)",
@@ -92,6 +94,10 @@ def valores_para_gravar(
     local, com_fuso, fuso = _data(final), _data_fuso(final), formatar_fuso(final.utcoffset())
 
     if midia.tipo == TipoMidia.FOTO:
+        if midia.caminho.suffix.lower() == ".png" and GrupoCampos.PNG in grupos:
+            valores["PNG:CreationTime"] = com_fuso
+            # O bloco tIME do PNG usa UTC e não guarda o fuso.
+            valores["PNG:ModifyDate"] = _data(final.astimezone(UTC))
         if GrupoCampos.EXIF in grupos:
             for tag in ("DateTimeOriginal", "CreateDate", "ModifyDate"):
                 valores[f"EXIF:{tag}"] = local
@@ -189,6 +195,7 @@ def aplicar_data(
         metadados_pedidos = opcoes.grupos & {
             GrupoCampos.EXIF,
             GrupoCampos.XMP,
+            GrupoCampos.PNG,
             GrupoCampos.QUICKTIME,
         }
         if metadados_pedidos and set(valores) <= set(TAGS_SISTEMA):
@@ -246,7 +253,10 @@ def atribuicoes_para_desfazer(entrada: dict) -> list[tuple[str, str]]:
         # Só as datas do arquivo foram gravadas (formato sem metadados, ou grupos assim
         # escolhidos): restaurar outros campos falharia ou alteraria o que não foi tocado.
         restaurar = [(tag, valor) for tag, valor in restaurar if tag.startswith("System:")]
-    return apagar + restaurar
+    # Creation Time é texto livre. Desfazer deve manter até o formato original (ex.: ISO).
+    return apagar + [
+        (tag + "#" if tag == "PNG:CreationTime" else tag, valor) for tag, valor in restaurar
+    ]
 
 
 def desfazer_operacao(
